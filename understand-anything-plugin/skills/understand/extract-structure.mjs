@@ -83,7 +83,13 @@ async function main() {
     try {
       content = readFileSync(absolutePath, 'utf-8');
     } catch (err) {
+      // A file listed by the scanner that we cannot read is a real problem
+      // (deleted mid-run, permissions, etc.). Keep the file in filesSkipped
+      // (schema unchanged) but surface the reason on stderr rather than
+      // dropping it with no explanation.
+      const reason = err instanceof Error ? err.message : String(err);
       filesSkipped.push(file.path);
+      process.stderr.write(`[extract-structure] Skipped ${file.path}: ${reason}\n`);
       continue;
     }
 
@@ -98,8 +104,12 @@ async function main() {
     let analysis = null;
     try {
       analysis = registry.analyzeFile(file.path, content);
-    } catch {
-      // If analysis throws, treat as degraded — still include basic metrics
+    } catch (err) {
+      // If analysis throws, treat as degraded — still include basic metrics,
+      // but log why the structural data is missing instead of hiding it.
+      process.stderr.write(
+        `[extract-structure] Structural analysis failed for ${file.path}, using basic metrics only: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
     }
 
     // Call graph extraction (code files only)
@@ -114,8 +124,12 @@ async function main() {
             lineNumber: entry.lineNumber,
           }));
         }
-      } catch {
-        // Call graph extraction failed — non-fatal
+      } catch (err) {
+        // Call graph extraction failed — non-fatal, but surface it so a
+        // systematically broken extractor doesn't silently drop all edges.
+        process.stderr.write(
+          `[extract-structure] Call graph extraction failed for ${file.path}: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
       }
     }
 

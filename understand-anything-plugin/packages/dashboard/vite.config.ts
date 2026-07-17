@@ -63,7 +63,15 @@ function graphFilePathSet(graphFile: string, projectRoot: string): Set<string> {
       const normalized = normalizeGraphPath(node.filePath, projectRoot);
       if (normalized) allowed.add(normalized);
     }
-  } catch {
+  } catch (err) {
+    // The allowlist gates which source files the dev server will serve.
+    // Failing to read the graph fails closed (empty allowlist), but log
+    // it so an unreadable graph doesn't silently make the code viewer
+    // deny every file with no explanation.
+    console.warn(
+      "[understand-anything] Could not build file allowlist from graph:",
+      err,
+    );
     return allowed;
   }
   return allowed;
@@ -281,7 +289,11 @@ export default defineConfig({
                   const raw = JSON.parse(fs.readFileSync(candidate, "utf-8"));
                   sendJson(res, 200, raw);
                   return;
-                } catch {
+                } catch (err) {
+                  console.error(
+                    "[understand-anything] Failed to read config file:",
+                    err,
+                  );
                   sendJson(res, 500, { error: "Failed to read config file" });
                   return;
                 }

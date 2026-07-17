@@ -214,7 +214,10 @@ export function parseLayerDetectionResponse(
     }
 
     return layers.length > 0 ? layers : null;
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[layer-detector] Failed to parse layer detection response: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
 }

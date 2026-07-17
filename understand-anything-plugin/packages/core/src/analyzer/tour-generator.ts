@@ -114,7 +114,10 @@ export function parseTourGenerationResponse(response: string): TourStep[] {
     }
 
     return steps;
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[tour-generator] Failed to parse tour generation response: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return [];
   }
 }

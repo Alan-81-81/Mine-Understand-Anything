@@ -112,7 +112,13 @@ export function saveMeta(projectRoot: string, meta: AnalysisMeta): void {
 export function loadMeta(projectRoot: string): AnalysisMeta | null {
   const filePath = join(projectRoot, UA_DIR, META_FILE);
   if (!existsSync(filePath)) return null;
-  return JSON.parse(readFileSync(filePath, "utf-8")) as AnalysisMeta;
+  try {
+    return JSON.parse(readFileSync(filePath, "utf-8")) as AnalysisMeta;
+  } catch (err) {
+    throw new Error(
+      `Failed to parse ${META_FILE} at ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 export function saveFingerprints(projectRoot: string, store: FingerprintStore): void {
@@ -125,7 +131,13 @@ export function loadFingerprints(projectRoot: string): FingerprintStore | null {
   if (!existsSync(filePath)) return null;
   try {
     return JSON.parse(readFileSync(filePath, "utf-8")) as FingerprintStore;
-  } catch {
+  } catch (err) {
+    // A corrupt fingerprint store means we lose incremental state and
+    // re-analyze everything. Warn so the cause is visible rather than
+    // silently discarding the file.
+    console.warn(
+      `[persistence] Ignoring unreadable ${FINGERPRINT_FILE} at ${filePath} (will re-analyze from scratch): ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
 }
@@ -142,7 +154,12 @@ export function loadConfig(projectRoot: string): ProjectConfig {
   if (!existsSync(filePath)) return { ...DEFAULT_CONFIG };
   try {
     return JSON.parse(readFileSync(filePath, "utf-8")) as ProjectConfig;
-  } catch {
+  } catch (err) {
+    // Falling back to defaults silently would discard user settings
+    // (autoUpdate, outputLanguage) without any hint as to why.
+    console.warn(
+      `[persistence] Ignoring unreadable ${CONFIG_FILE} at ${filePath} (falling back to defaults): ${err instanceof Error ? err.message : String(err)}`,
+    );
     return { ...DEFAULT_CONFIG };
   }
 }
