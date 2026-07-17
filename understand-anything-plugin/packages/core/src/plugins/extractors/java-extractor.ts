@@ -1,6 +1,14 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import {
+  findChild,
+  findChildren,
+  lineOf,
+  lineRangeOf,
+  lastComponent,
+  addExport,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Extract parameter names from a Java `formal_parameters` node.
@@ -70,15 +78,6 @@ function extractScopedIdentifierPath(node: TreeSitterNode): string {
 }
 
 /**
- * Get the last component of a dotted import path.
- * e.g. "java.util.List" -> "List"
- */
-function lastComponent(path: string): string {
-  const parts = path.split(".");
-  return parts[parts.length - 1];
-}
-
-/**
  * Java extractor for tree-sitter structural analysis and call graph extraction.
  *
  * Handles classes, interfaces, methods, constructors, fields, imports,
@@ -125,65 +124,30 @@ export class JavaExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
+    return walkCallGraph(rootNode, {
       // Track entering method/constructor declarations
-      if (
-        node.type === "method_declaration" ||
-        node.type === "constructor_declaration"
-      ) {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      enterScope: (node) => {
+        if (
+          node.type === "method_declaration" ||
+          node.type === "constructor_declaration"
+        ) {
+          return node.childForFieldName("name")?.text ?? null;
         }
-      }
-
-      // Extract method invocations: e.g. fetchFromDb(limit), System.out.println(msg)
-      if (node.type === "method_invocation") {
-        if (functionStack.length > 0) {
-          const callee = this.extractMethodInvocationName(node);
-          if (callee) {
-            entries.push({
-              caller: functionStack[functionStack.length - 1],
-              callee,
-              lineNumber: node.startPosition.row + 1,
-            });
-          }
+        return null;
+      },
+      getCallee: (node) => {
+        // Method invocations: e.g. fetchFromDb(limit), System.out.println(msg)
+        if (node.type === "method_invocation") {
+          return this.extractMethodInvocationName(node);
         }
-      }
-
-      // Extract object creation: e.g. new Foo()
-      if (node.type === "object_creation_expression") {
-        if (functionStack.length > 0) {
+        // Object creation: e.g. new Foo()
+        if (node.type === "object_creation_expression") {
           const typeNode = node.childForFieldName("type");
-          if (typeNode) {
-            entries.push({
-              caller: functionStack[functionStack.length - 1],
-              callee: `new ${typeNode.text}`,
-              lineNumber: node.startPosition.row + 1,
-            });
-          }
+          return typeNode ? `new ${typeNode.text}` : null;
         }
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        return null;
+      },
+    });
   }
 
   // ---- Private helpers ----
@@ -224,14 +188,14 @@ export class JavaExtractor implements LanguageExtractor {
       imports.push({
         source: fullPath,
         specifiers: ["*"],
-        lineNumber: node.startPosition.row + 1,
+        lineNumber: lineOf(node),
       });
     } else {
       // Regular import: source is the full path, specifier is the last component
       imports.push({
         source: fullPath,
         specifiers: [lastComponent(fullPath)],
-        lineNumber: node.startPosition.row + 1,
+        lineNumber: lineOf(node),
       });
     }
   }
@@ -261,19 +225,13 @@ export class JavaExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -315,19 +273,13 @@ export class JavaExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -378,19 +330,13 @@ export class JavaExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -410,19 +356,13 @@ export class JavaExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       // Constructors have no return type
     });
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -438,10 +378,7 @@ export class JavaExtractor implements LanguageExtractor {
         properties.push(nameNode.text);
 
         if (hasModifier(node, "public")) {
-          exports.push({
-            name: nameNode.text,
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, nameNode.text, node);
         }
       }
     }

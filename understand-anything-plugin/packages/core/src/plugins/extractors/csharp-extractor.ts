@@ -1,6 +1,14 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import {
+  findChild,
+  findChildren,
+  lineOf,
+  lineRangeOf,
+  lastComponent,
+  addExport,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Extract parameter names from a C# `parameter_list` node.
@@ -80,15 +88,6 @@ function extractUsingSource(node: TreeSitterNode): string | null {
 }
 
 /**
- * Get the last component of a dotted namespace path.
- * e.g. "System.Collections.Generic" -> "Generic"
- */
-function lastComponent(path: string): string {
-  const parts = path.split(".");
-  return parts[parts.length - 1];
-}
-
-/**
  * Extract the callee name from an invocation_expression node.
  *
  * Handles:
@@ -138,66 +137,32 @@ export class CSharpExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
+    return walkCallGraph(rootNode, {
       // Track entering method/constructor declarations
-      if (
-        node.type === "method_declaration" ||
-        node.type === "constructor_declaration"
-      ) {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      enterScope: (node) => {
+        if (
+          node.type === "method_declaration" ||
+          node.type === "constructor_declaration"
+        ) {
+          return node.childForFieldName("name")?.text ?? null;
         }
-      }
-
-      // Extract method invocations: e.g. FetchFromDb(limit), Console.WriteLine(msg)
-      if (node.type === "invocation_expression") {
-        if (functionStack.length > 0) {
-          const callee = extractInvocationName(node);
-          if (callee) {
-            entries.push({
-              caller: functionStack[functionStack.length - 1],
-              callee,
-              lineNumber: node.startPosition.row + 1,
-            });
-          }
+        return null;
+      },
+      getCallee: (node) => {
+        // Method invocations: e.g. FetchFromDb(limit), Console.WriteLine(msg)
+        if (node.type === "invocation_expression") {
+          return extractInvocationName(node);
         }
-      }
-
-      // Extract object creation: e.g. new Foo()
-      if (node.type === "object_creation_expression") {
-        if (functionStack.length > 0) {
+        // Object creation: e.g. new Foo()
+        if (node.type === "object_creation_expression") {
           // The type is the child after `new` — can be identifier or generic_name
-          const typeNode = findChild(node, "identifier") ?? findChild(node, "generic_name");
-          if (typeNode) {
-            entries.push({
-              caller: functionStack[functionStack.length - 1],
-              callee: `new ${typeNode.text}`,
-              lineNumber: node.startPosition.row + 1,
-            });
-          }
+          const typeNode =
+            findChild(node, "identifier") ?? findChild(node, "generic_name");
+          return typeNode ? `new ${typeNode.text}` : null;
         }
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        return null;
+      },
+    });
   }
 
   // ---- Private helpers ----
@@ -288,7 +253,7 @@ export class CSharpExtractor implements LanguageExtractor {
     imports.push({
       source,
       specifiers: [lastComponent(source)],
-      lineNumber: node.startPosition.row + 1,
+      lineNumber: lineOf(node),
     });
   }
 
@@ -311,19 +276,13 @@ export class CSharpExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -362,19 +321,13 @@ export class CSharpExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -430,19 +383,13 @@ export class CSharpExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -462,19 +409,13 @@ export class CSharpExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       // Constructors have no return type
     });
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -489,10 +430,7 @@ export class CSharpExtractor implements LanguageExtractor {
     properties.push(nameNode.text);
 
     if (hasModifier(node, "public")) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -513,10 +451,7 @@ export class CSharpExtractor implements LanguageExtractor {
         properties.push(nameNode.text);
 
         if (hasModifier(node, "public")) {
-          exports.push({
-            name: nameNode.text,
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, nameNode.text, node);
         }
       }
     }

@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, ResourceInfo, DefinitionInfo } from "../../types.js";
+import { structuralAnalysis } from "./parser-utils.js";
 
 /**
  * Parses Terraform (.tf) files to extract resource, data, module, variable, and output blocks.
@@ -12,14 +13,7 @@ export class TerraformParser implements AnalyzerPlugin {
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const resources = this.extractResources(content);
     const definitions = this.extractVariablesAndOutputs(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      resources,
-      definitions,
-    };
+    return structuralAnalysis({ resources, definitions });
   }
 
   private extractResources(content: string): ResourceInfo[] {

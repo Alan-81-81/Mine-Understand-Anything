@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, DefinitionInfo, EndpointInfo } from "../../types.js";
+import { structuralAnalysis } from "./parser-utils.js";
 
 /**
  * Parses Protocol Buffer (.proto) files to extract message, enum, and service definitions.
@@ -12,14 +13,7 @@ export class ProtobufParser implements AnalyzerPlugin {
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const definitions = this.extractDefinitions(content);
     const endpoints = this.extractServiceMethods(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      definitions,
-      endpoints,
-    };
+    return structuralAnalysis({ definitions, endpoints });
   }
 
   private extractDefinitions(content: string): DefinitionInfo[] {

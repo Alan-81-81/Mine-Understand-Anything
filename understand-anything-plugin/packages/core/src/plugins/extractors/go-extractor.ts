@@ -1,6 +1,13 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import {
+  findChild,
+  findChildren,
+  lineOf,
+  lineRangeOf,
+  addExport,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Extract parameter names from a Go `parameter_list` node.
@@ -133,52 +140,24 @@ export class GoExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
+    return walkCallGraph(rootNode, {
       // Track entering function/method declarations
-      if (node.type === "function_declaration") {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      enterScope: (node) => {
+        if (
+          node.type === "function_declaration" ||
+          node.type === "method_declaration"
+        ) {
+          return node.childForFieldName("name")?.text ?? null;
         }
-      } else if (node.type === "method_declaration") {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+        return null;
+      },
+      getCallee: (node) => {
+        if (node.type === "call_expression") {
+          return node.childForFieldName("function")?.text ?? null;
         }
-      }
-
-      // Extract call expressions
-      if (node.type === "call_expression") {
-        const calleeNode = node.childForFieldName("function");
-        if (calleeNode && functionStack.length > 0) {
-          entries.push({
-            caller: functionStack[functionStack.length - 1],
-            callee: calleeNode.text,
-            lineNumber: node.startPosition.row + 1,
-          });
-        }
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        return null;
+      },
+    });
   }
 
   // ---- Private helpers ----
@@ -197,19 +176,13 @@ export class GoExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
 
     if (isExported(nameNode.text)) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -228,10 +201,7 @@ export class GoExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
@@ -249,10 +219,7 @@ export class GoExtractor implements LanguageExtractor {
     }
 
     if (isExported(nameNode.text)) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -300,19 +267,13 @@ export class GoExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        declNode.startPosition.row + 1,
-        declNode.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(declNode),
       methods: [], // Methods are attached later from methodsByReceiver
       properties,
     });
 
     if (isExported(nameNode.text)) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: declNode.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, declNode);
     }
   }
 
@@ -335,19 +296,13 @@ export class GoExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        declNode.startPosition.row + 1,
-        declNode.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(declNode),
       methods,
       properties: [], // Interfaces have no properties
     });
 
     if (isExported(nameNode.text)) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: declNode.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, declNode);
     }
   }
 
@@ -396,7 +351,7 @@ export class GoExtractor implements LanguageExtractor {
     imports.push({
       source,
       specifiers: [specifier],
-      lineNumber: spec.startPosition.row + 1,
+      lineNumber: lineOf(spec),
     });
   }
 }

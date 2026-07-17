@@ -1,5 +1,6 @@
 import type { AnalyzerPlugin, StructuralAnalysis, SectionInfo } from "../../types.js";
 import { parse as parseYAML } from "yaml";
+import { structuralAnalysis, finalizeSectionRanges } from "./parser-utils.js";
 
 /**
  * Parses YAML configuration files to extract top-level key sections.
@@ -23,13 +24,7 @@ export class YAMLConfigParser implements AnalyzerPlugin {
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const sections = this.extractSections(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      sections,
-    };
+    return structuralAnalysis({ sections });
   }
 
   private extractSections(content: string): SectionInfo[] {
@@ -53,11 +48,7 @@ export class YAMLConfigParser implements AnalyzerPlugin {
             });
           }
         }
-        // Fix lineRange end
-        for (let i = 0; i < sections.length; i++) {
-          const next = sections[i + 1];
-          sections[i].lineRange[1] = next ? next.lineRange[0] - 1 : lines.length;
-        }
+        finalizeSectionRanges(sections, lines.length);
       } else if (Array.isArray(doc)) {
         // Array-root YAML (e.g. CloudFormation snippets, K8s `List` documents).
         // Emit one section per array entry, naming it from `name`/`id`/`kind`.
@@ -92,10 +83,7 @@ export class YAMLConfigParser implements AnalyzerPlugin {
           });
         }
       }
-      for (let i = 0; i < sections.length; i++) {
-        const next = sections[i + 1];
-        sections[i].lineRange[1] = next ? next.lineRange[0] - 1 : lines.length;
-      }
+      finalizeSectionRanges(sections, lines.length);
     }
     return sections;
   }

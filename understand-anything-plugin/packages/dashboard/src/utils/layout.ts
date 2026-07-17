@@ -20,6 +20,34 @@ export const PORTAL_NODE_WIDTH = 240;
 export const PORTAL_NODE_HEIGHT = 80;
 
 /**
+ * Convert layout engine center positions into xyflow top-left positions.
+ *
+ * Layout engines (dagre, d3-force) report a node's center point, while xyflow
+ * positions nodes by their top-left corner. This offsets each center by half
+ * the node's dimensions, falling back to the defaults when unknown, and to the
+ * origin when the engine produced no position for a node.
+ */
+function centerNodes(
+  nodes: Node[],
+  getCenter: (id: string) => { x: number; y: number } | undefined,
+  nodeDimensions?: Map<string, { width: number; height: number }>,
+): Node[] {
+  return nodes.map((node) => {
+    const pos = getCenter(node.id) ?? { x: 0, y: 0 };
+    const dims = nodeDimensions?.get(node.id);
+    const w = dims?.width ?? NODE_WIDTH;
+    const h = dims?.height ?? NODE_HEIGHT;
+    return {
+      ...node,
+      position: {
+        x: pos.x - w / 2,
+        y: pos.y - h / 2,
+      },
+    };
+  });
+}
+
+/**
  * Synchronous dagre layout — used for small graphs.
  *
  * @deprecated The dashboard's structural views all use ELK now
@@ -60,20 +88,11 @@ export function applyDagreLayout(
 
   dagre.layout(g);
 
-  const layoutedNodes = nodes.map((node) => {
-    const pos = g.node(node.id);
-    if (!pos) return { ...node, position: { x: 0, y: 0 } };
-    const dims = nodeDimensions?.get(node.id);
-    const w = dims?.width ?? NODE_WIDTH;
-    const h = dims?.height ?? NODE_HEIGHT;
-    return {
-      ...node,
-      position: {
-        x: pos.x - w / 2,
-        y: pos.y - h / 2,
-      },
-    };
-  });
+  const layoutedNodes = centerNodes(
+    nodes,
+    (id) => g.node(id),
+    nodeDimensions,
+  );
 
   return { nodes: layoutedNodes, edges };
 }
@@ -171,19 +190,7 @@ export function applyForceLayout(
 
   // Map positions back to xyflow nodes
   const posMap = new Map(simNodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }]));
-  const layoutedNodes = nodes.map((node) => {
-    const pos = posMap.get(node.id) ?? { x: 0, y: 0 };
-    const dims = nodeDimensions?.get(node.id);
-    const w = dims?.width ?? NODE_WIDTH;
-    const h = dims?.height ?? NODE_HEIGHT;
-    return {
-      ...node,
-      position: {
-        x: pos.x - w / 2,
-        y: pos.y - h / 2,
-      },
-    };
-  });
+  const layoutedNodes = centerNodes(nodes, (id) => posMap.get(id), nodeDimensions);
 
   return { nodes: layoutedNodes, edges };
 }

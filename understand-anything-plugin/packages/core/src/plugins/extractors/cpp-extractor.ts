@@ -1,6 +1,13 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import {
+  findChild,
+  findChildren,
+  lineOf,
+  lineRangeOf,
+  addExport,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Recursively unwrap nested declarators (pointer_declarator, reference_declarator,
@@ -151,48 +158,21 @@ export class CppExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
+    return walkCallGraph(rootNode, {
       // Track entering function_definition
-      if (node.type === "function_definition") {
-        const name = this.extractFunctionName(node);
-        if (name) {
-          functionStack.push(name);
-          pushedName = true;
+      enterScope: (node) => {
+        if (node.type === "function_definition") {
+          return this.extractFunctionName(node);
         }
-      }
-
-      // Extract call_expression nodes
-      if (node.type === "call_expression") {
-        if (functionStack.length > 0) {
-          const callee = this.extractCalleeName(node);
-          if (callee) {
-            entries.push({
-              caller: functionStack[functionStack.length - 1],
-              callee,
-              lineNumber: node.startPosition.row + 1,
-            });
-          }
+        return null;
+      },
+      getCallee: (node) => {
+        if (node.type === "call_expression") {
+          return this.extractCalleeName(node);
         }
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        return null;
+      },
+    });
   }
 
   // ---- Private helpers ----
@@ -298,7 +278,7 @@ export class CppExtractor implements LanguageExtractor {
     imports.push({
       source,
       specifiers: [source],
-      lineNumber: node.startPosition.row + 1,
+      lineNumber: lineOf(node),
     });
   }
 
@@ -354,10 +334,7 @@ export class CppExtractor implements LanguageExtractor {
             if (info) {
               methods.push(info.name);
               if (currentAccess === "public") {
-                exports.push({
-                  name: info.name,
-                  lineNumber: member.startPosition.row + 1,
-                });
+                addExport(exports, info.name, member);
               }
             }
           } else if (declNode) {
@@ -381,19 +358,13 @@ export class CppExtractor implements LanguageExtractor {
               const paramsNode = funcDecl.childForFieldName("parameters");
               functions.push({
                 name: info.name,
-                lineRange: [
-                  member.startPosition.row + 1,
-                  member.endPosition.row + 1,
-                ],
+                lineRange: lineRangeOf(member),
                 params: extractParams(paramsNode),
                 returnType: extractReturnType(member),
               });
 
               if (currentAccess === "public") {
-                exports.push({
-                  name: info.name,
-                  lineNumber: member.startPosition.row + 1,
-                });
+                addExport(exports, info.name, member);
               }
             }
           }
@@ -403,19 +374,13 @@ export class CppExtractor implements LanguageExtractor {
 
     classes.push({
       name: className,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
 
     // The class/struct name itself is an export (non-anonymous types are always exported in C/C++ headers)
-    exports.push({
-      name: className,
-      lineNumber: node.startPosition.row + 1,
-    });
+    addExport(exports, className, node);
   }
 
   /**
@@ -446,10 +411,7 @@ export class CppExtractor implements LanguageExtractor {
 
     functions.push({
       name: info.name,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
@@ -464,10 +426,7 @@ export class CppExtractor implements LanguageExtractor {
 
     // Non-static top-level functions are exports
     if (!isStatic(node)) {
-      exports.push({
-        name: info.name,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, info.name, node);
     }
   }
 

@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, DefinitionInfo } from "../../types.js";
+import { structuralAnalysis } from "./parser-utils.js";
 
 /**
  * Parses .env files to extract environment variable definitions.
@@ -11,13 +12,7 @@ export class EnvParser implements AnalyzerPlugin {
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const definitions = this.extractVariables(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      definitions,
-    };
+    return structuralAnalysis({ definitions });
   }
 
   private extractVariables(content: string): DefinitionInfo[] {

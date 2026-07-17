@@ -1,6 +1,13 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import {
+  findChild,
+  findChildren,
+  lineOf,
+  lineRangeOf,
+  addExport,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Extract parameter names from a Rust `parameters` node.
@@ -144,48 +151,21 @@ export class RustExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
+    return walkCallGraph(rootNode, {
       // Track entering function_item declarations
-      if (node.type === "function_item") {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      enterScope: (node) => {
+        if (node.type === "function_item") {
+          return node.childForFieldName("name")?.text ?? null;
         }
-      }
-
-      // Extract call expressions
-      if (node.type === "call_expression") {
-        if (functionStack.length > 0) {
-          const callee = this.extractCalleeName(node);
-          if (callee) {
-            entries.push({
-              caller: functionStack[functionStack.length - 1],
-              callee,
-              lineNumber: node.startPosition.row + 1,
-            });
-          }
+        return null;
+      },
+      getCallee: (node) => {
+        if (node.type === "call_expression") {
+          return this.extractCalleeName(node);
         }
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        return null;
+      },
+    });
   }
 
   // ---- Private helpers ----
@@ -238,19 +218,13 @@ export class RustExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
 
     if (isPublic(node)) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -276,19 +250,13 @@ export class RustExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods: [], // Methods are attached later from methodsByType
       properties,
     });
 
     if (isPublic(node)) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -314,19 +282,13 @@ export class RustExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods: [], // Methods are attached later if there's an impl block
       properties,
     });
 
     if (isPublic(node)) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -361,19 +323,13 @@ export class RustExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties: [],
     });
 
     if (isPublic(node)) {
-      exports.push({
-        name: nameNode.text,
-        lineNumber: node.startPosition.row + 1,
-      });
+      addExport(exports, nameNode.text, node);
     }
   }
 
@@ -400,10 +356,7 @@ export class RustExtractor implements LanguageExtractor {
 
       functions.push({
         name: nameNode.text,
-        lineRange: [
-          fn.startPosition.row + 1,
-          fn.endPosition.row + 1,
-        ],
+        lineRange: lineRangeOf(fn),
         params,
         returnType,
       });
@@ -418,10 +371,7 @@ export class RustExtractor implements LanguageExtractor {
 
       // pub methods inside impl blocks are exports
       if (isPublic(fn)) {
-        exports.push({
-          name: nameNode.text,
-          lineNumber: fn.startPosition.row + 1,
-        });
+        addExport(exports, nameNode.text, fn);
       }
     }
   }
@@ -439,7 +389,7 @@ export class RustExtractor implements LanguageExtractor {
         imports.push({
           source: argument.text,
           specifiers: [argument.text],
-          lineNumber: node.startPosition.row + 1,
+          lineNumber: lineOf(node),
         });
         break;
 
@@ -449,7 +399,7 @@ export class RustExtractor implements LanguageExtractor {
         imports.push({
           source: path,
           specifiers: [name],
-          lineNumber: node.startPosition.row + 1,
+          lineNumber: lineOf(node),
         });
         break;
       }
@@ -477,7 +427,7 @@ export class RustExtractor implements LanguageExtractor {
         imports.push({
           source,
           specifiers,
-          lineNumber: node.startPosition.row + 1,
+          lineNumber: lineOf(node),
         });
         break;
       }
@@ -490,7 +440,7 @@ export class RustExtractor implements LanguageExtractor {
         imports.push({
           source,
           specifiers: ["*"],
-          lineNumber: node.startPosition.row + 1,
+          lineNumber: lineOf(node),
         });
         break;
       }
@@ -500,7 +450,7 @@ export class RustExtractor implements LanguageExtractor {
         imports.push({
           source: argument.text,
           specifiers: [argument.text],
-          lineNumber: node.startPosition.row + 1,
+          lineNumber: lineOf(node),
         });
         break;
       }

@@ -6,6 +6,48 @@ interface PathFinderModalProps {
   onClose: () => void;
 }
 
+interface NodeOption {
+  id: string;
+  name: string;
+  type: string;
+}
+
+/**
+ * Labeled node picker used for both the "From" and "To" endpoints of the
+ * path finder.
+ */
+function NodeSelect({
+  label,
+  value,
+  nodes,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  nodes: NodeOption[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div>
+      <label className="block text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
+        {label}
+      </label>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full bg-elevated text-text-primary text-sm rounded-lg px-3 py-2 border border-border-subtle focus:outline-none focus:border-gold/50"
+      >
+        <option value="">Select a node...</option>
+        {nodes.map((node) => (
+          <option key={node.id} value={node.id}>
+            {node.name} ({node.type})
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export default function PathFinderModal({ isOpen, onClose }: PathFinderModalProps) {
   const graph = useDashboardStore((s) => s.graph);
   const selectNode = useDashboardStore((s) => s.selectNode);
@@ -143,48 +185,26 @@ export default function PathFinderModal({ isOpen, onClose }: PathFinderModalProp
           </p>
 
           {/* From Node */}
-          <div>
-            <label className="block text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
-              From Node
-            </label>
-            <select
-              value={fromNodeId}
-              onChange={(e) => {
-                setFromNodeId(e.target.value);
-                setPath(null);
-              }}
-              className="w-full bg-elevated text-text-primary text-sm rounded-lg px-3 py-2 border border-border-subtle focus:outline-none focus:border-gold/50"
-            >
-              <option value="">Select a node...</option>
-              {nodes.map((node) => (
-                <option key={node.id} value={node.id}>
-                  {node.name} ({node.type})
-                </option>
-              ))}
-            </select>
-          </div>
+          <NodeSelect
+            label="From Node"
+            value={fromNodeId}
+            nodes={nodes}
+            onChange={(v) => {
+              setFromNodeId(v);
+              setPath(null);
+            }}
+          />
 
           {/* To Node */}
-          <div>
-            <label className="block text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
-              To Node
-            </label>
-            <select
-              value={toNodeId}
-              onChange={(e) => {
-                setToNodeId(e.target.value);
-                setPath(null);
-              }}
-              className="w-full bg-elevated text-text-primary text-sm rounded-lg px-3 py-2 border border-border-subtle focus:outline-none focus:border-gold/50"
-            >
-              <option value="">Select a node...</option>
-              {nodes.map((node) => (
-                <option key={node.id} value={node.id}>
-                  {node.name} ({node.type})
-                </option>
-              ))}
-            </select>
-          </div>
+          <NodeSelect
+            label="To Node"
+            value={toNodeId}
+            nodes={nodes}
+            onChange={(v) => {
+              setToNodeId(v);
+              setPath(null);
+            }}
+          />
 
           {/* Find Path Button */}
           <button

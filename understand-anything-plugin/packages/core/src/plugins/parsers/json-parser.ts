@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, SectionInfo, ReferenceResolution } from "../../types.js";
+import { structuralAnalysis, finalizeSectionRanges } from "./parser-utils.js";
 
 /**
  * Strip JSONC syntax (line comments, block comments, trailing commas) so the
@@ -75,13 +76,7 @@ export class JSONConfigParser implements AnalyzerPlugin {
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const sections = this.extractSections(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      sections,
-    };
+    return structuralAnalysis({ sections });
   }
 
   extractReferences(filePath: string, content: string): ReferenceResolution[] {
@@ -122,11 +117,7 @@ export class JSONConfigParser implements AnalyzerPlugin {
             });
           }
         }
-        // Fix lineRange end
-        for (let i = 0; i < sections.length; i++) {
-          const next = sections[i + 1];
-          sections[i].lineRange[1] = next ? next.lineRange[0] - 1 : lines.length;
-        }
+        finalizeSectionRanges(sections, lines.length);
       }
     } catch (err) {
       console.warn(`[json-parser] Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`);
