@@ -8,7 +8,13 @@ export interface StalenessResult {
 
 /**
  * Get the list of files that changed between a given commit and HEAD.
- * Returns an empty array if there are no changes or if git encounters an error.
+ *
+ * Returns an empty array if there are no changes. If git itself fails
+ * (e.g. not a git repository, or an unknown commit hash), the error is
+ * logged and an empty array is returned so callers can degrade gracefully
+ * — but the failure is surfaced rather than silently swallowed, since it
+ * means staleness cannot be determined and an incremental update may be
+ * skipped when it shouldn't be.
  */
 export function getChangedFiles(
   projectDir: string,
@@ -23,7 +29,10 @@ export function getChangedFiles(
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[staleness] Could not determine changed files via git (commit ${lastCommitHash}): ${err instanceof Error ? err.message : String(err)}`,
+    );
     return [];
   }
 }

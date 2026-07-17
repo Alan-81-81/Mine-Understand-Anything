@@ -55,7 +55,10 @@ export function parsePluginConfig(jsonString: string): PluginConfig {
       }));
 
     return { plugins };
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[plugin-discovery] Invalid plugin config JSON, using default config: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return { ...DEFAULT_PLUGIN_CONFIG };
   }
 }

@@ -204,7 +204,10 @@ export function parseLanguageLessonResponse(
       : [];
 
     return { languageNotes, concepts };
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[language-lesson] Failed to parse language lesson response: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return { languageNotes: "", concepts: [] };
   }
 }

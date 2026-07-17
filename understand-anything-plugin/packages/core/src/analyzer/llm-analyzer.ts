@@ -137,7 +137,10 @@ export function parseFileAnalysisResponse(
           ? parsed.languageNotes
           : undefined,
     };
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[llm-analyzer] Failed to parse file analysis response: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
 }
@@ -180,7 +183,10 @@ export function parseProjectSummaryResponse(
             )
         : [],
     };
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[llm-analyzer] Failed to parse project summary response: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
 }
