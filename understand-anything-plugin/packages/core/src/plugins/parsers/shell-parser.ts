@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, ReferenceResolution } from "../../types.js";
+import { structuralAnalysis } from "./parser-utils.js";
 
 /**
  * Parses shell scripts (.sh, .bash) to extract function definitions and source references.
@@ -13,12 +14,7 @@ export class ShellParser implements AnalyzerPlugin {
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const functions = this.extractFunctions(content);
-    return {
-      functions,
-      classes: [],
-      imports: [],
-      exports: [],
-    };
+    return structuralAnalysis({ functions });
   }
 
   extractReferences(filePath: string, content: string): ReferenceResolution[] {

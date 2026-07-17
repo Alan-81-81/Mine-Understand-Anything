@@ -1,6 +1,14 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import {
+  findChild,
+  findChildren,
+  lineOf,
+  lineRangeOf,
+  lastComponent,
+  addExport,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Extract parameter names from a PHP `formal_parameters` node.
@@ -88,15 +96,6 @@ function extractUseName(clause: TreeSitterNode, prefix: string): string {
 }
 
 /**
- * Extract the last segment (class/interface name) from a fully-qualified name.
- * e.g., "App\Models\User" -> "User"
- */
-function lastSegment(fqn: string): string {
-  const parts = fqn.split("\\");
-  return parts[parts.length - 1];
-}
-
-/**
  * PHP extractor for tree-sitter structural analysis and call graph extraction.
  *
  * Handles functions, classes, interfaces, use imports, and call graphs
@@ -148,26 +147,17 @@ export class PhpExtractor implements LanguageExtractor {
       switch (node.type) {
         case "function_definition":
           this.extractFunction(node, functions);
-          exports.push({
-            name: this.getFunctionName(node),
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, this.getFunctionName(node), node);
           break;
 
         case "class_declaration":
           this.extractClass(node, classes, functions);
-          exports.push({
-            name: this.getClassName(node),
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, this.getClassName(node), node);
           break;
 
         case "interface_declaration":
           this.extractInterface(node, classes);
-          exports.push({
-            name: this.getInterfaceName(node),
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, this.getInterfaceName(node), node);
           break;
 
         case "namespace_use_declaration":
@@ -189,52 +179,32 @@ export class PhpExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
+    return walkCallGraph(rootNode, {
       // Track entering function/method definitions
-      if (node.type === "function_definition" || node.type === "method_declaration") {
-        const nameNode = findChild(node, "name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      enterScope: (node) => {
+        if (
+          node.type === "function_definition" ||
+          node.type === "method_declaration"
+        ) {
+          return findChild(node, "name")?.text ?? null;
         }
-      }
-
-      // Extract call expressions
-      if (functionStack.length > 0) {
-        const caller = functionStack[functionStack.length - 1];
-
+        return null;
+      },
+      getCallee: (node) => {
         if (node.type === "function_call_expression") {
           // Standalone function call: baz($x), strtoupper($x), error_log($msg)
-          const nameNode = findChild(node, "name");
-          if (nameNode) {
-            entries.push({
-              caller,
-              callee: nameNode.text,
-              lineNumber: node.startPosition.row + 1,
-            });
-          }
-        } else if (node.type === "member_call_expression") {
+          return findChild(node, "name")?.text ?? null;
+        }
+        if (node.type === "member_call_expression") {
           // Instance method call: $this->fetchFromDb($id)
           const nameNode = findChild(node, "name");
-          if (nameNode) {
-            // Determine the receiver for more descriptive callee
-            const firstChild = node.child(0);
-            const receiver = firstChild ? firstChild.text : "";
-            const callee = receiver
-              ? receiver + "->" + nameNode.text
-              : nameNode.text;
-            entries.push({
-              caller,
-              callee,
-              lineNumber: node.startPosition.row + 1,
-            });
-          }
-        } else if (node.type === "scoped_call_expression") {
+          if (!nameNode) return null;
+          // Determine the receiver for more descriptive callee
+          const firstChild = node.child(0);
+          const receiver = firstChild ? firstChild.text : "";
+          return receiver ? receiver + "->" + nameNode.text : nameNode.text;
+        }
+        if (node.type === "scoped_call_expression") {
           // Static method call: Bar::staticMethod()
           // Children: [name("Bar"), ::, name("staticMethod"), arguments]
           // Both scope and method are `name` nodes, so we pick child[0] for scope
@@ -242,28 +212,12 @@ export class PhpExtractor implements LanguageExtractor {
           const scopeNode = node.child(0);
           const methodNode = node.child(2);
           if (scopeNode && methodNode && methodNode.type === "name") {
-            entries.push({
-              caller,
-              callee: scopeNode.text + "::" + methodNode.text,
-              lineNumber: node.startPosition.row + 1,
-            });
+            return scopeNode.text + "::" + methodNode.text;
           }
         }
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        return null;
+      },
+    });
   }
 
   // ---- Private helpers ----
@@ -296,7 +250,7 @@ export class PhpExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [node.startPosition.row + 1, node.endPosition.row + 1],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
@@ -320,7 +274,7 @@ export class PhpExtractor implements LanguageExtractor {
 
     classes.push({
       name,
-      lineRange: [node.startPosition.row + 1, node.endPosition.row + 1],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
@@ -350,7 +304,7 @@ export class PhpExtractor implements LanguageExtractor {
 
     classes.push({
       name,
-      lineRange: [node.startPosition.row + 1, node.endPosition.row + 1],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
@@ -382,7 +336,7 @@ export class PhpExtractor implements LanguageExtractor {
 
           functions.push({
             name: nameNode.text,
-            lineRange: [member.startPosition.row + 1, member.endPosition.row + 1],
+            lineRange: lineRangeOf(member),
             params,
             returnType,
           });
@@ -430,7 +384,7 @@ export class PhpExtractor implements LanguageExtractor {
       const specifiers: string[] = [];
       for (const clause of clauses) {
         const name = extractUseName(clause, prefix);
-        specifiers.push(lastSegment(name));
+        specifiers.push(lastComponent(name, "\\"));
       }
 
       const source = prefix
@@ -440,7 +394,7 @@ export class PhpExtractor implements LanguageExtractor {
       imports.push({
         source,
         specifiers,
-        lineNumber: node.startPosition.row + 1,
+        lineNumber: lineOf(node),
       });
       return;
     }
@@ -449,12 +403,12 @@ export class PhpExtractor implements LanguageExtractor {
     const clauses = findChildren(node, "namespace_use_clause");
     for (const clause of clauses) {
       const fqn = extractUseName(clause, "");
-      const specifier = lastSegment(fqn);
+      const specifier = lastComponent(fqn, "\\");
 
       imports.push({
         source: fqn,
         specifiers: [specifier],
-        lineNumber: node.startPosition.row + 1,
+        lineNumber: lineOf(node),
       });
     }
   }

@@ -1,6 +1,12 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import {
+  findChild,
+  findChildren,
+  lineOf,
+  lineRangeOf,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Extract parameter names from a Python `parameters` node.
@@ -142,50 +148,24 @@ export class PythonExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
+    return walkCallGraph(rootNode, {
       // Track entering function/method definitions
-      if (node.type === "function_definition") {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      enterScope: (node) => {
+        if (node.type === "function_definition") {
+          return node.childForFieldName("name")?.text ?? null;
         }
-      }
-
-      // Extract call expressions
-      if (node.type === "call") {
-        const calleeNode = node.children.find(
-          (c) =>
-            c.type === "identifier" ||
-            c.type === "attribute",
-        );
-        if (calleeNode && functionStack.length > 0) {
-          entries.push({
-            caller: functionStack[functionStack.length - 1],
-            callee: calleeNode.text,
-            lineNumber: node.startPosition.row + 1,
-          });
+        return null;
+      },
+      getCallee: (node) => {
+        if (node.type === "call") {
+          const calleeNode = node.children.find(
+            (c) => c.type === "identifier" || c.type === "attribute",
+          );
+          return calleeNode ? calleeNode.text : null;
         }
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        return null;
+      },
+    });
   }
 
   // ---- Private helpers ----
@@ -203,10 +183,7 @@ export class PythonExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
@@ -253,10 +230,7 @@ export class PythonExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
@@ -275,7 +249,7 @@ export class PythonExtractor implements LanguageExtractor {
       imports.push({
         source: dn.text,
         specifiers: [dn.text],
-        lineNumber: node.startPosition.row + 1,
+        lineNumber: lineOf(node),
       });
     }
 
@@ -288,7 +262,7 @@ export class PythonExtractor implements LanguageExtractor {
         imports.push({
           source: dottedName.text,
           specifiers: [alias ? alias.text : dottedName.text],
-          lineNumber: node.startPosition.row + 1,
+          lineNumber: lineOf(node),
         });
       }
     }
@@ -333,7 +307,7 @@ export class PythonExtractor implements LanguageExtractor {
     imports.push({
       source,
       specifiers,
-      lineNumber: node.startPosition.row + 1,
+      lineNumber: lineOf(node),
     });
   }
 
@@ -346,7 +320,7 @@ export class PythonExtractor implements LanguageExtractor {
     if (nameNode) {
       exports.push({
         name: nameNode.text,
-        lineNumber: outer.startPosition.row + 1,
+        lineNumber: lineOf(outer),
       });
     }
   }

@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, StepInfo } from "../../types.js";
+import { structuralAnalysis } from "./parser-utils.js";
 
 /**
  * Parses Makefiles to extract build targets and their line ranges.
@@ -11,13 +12,7 @@ export class MakefileParser implements AnalyzerPlugin {
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const steps = this.extractTargets(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      steps,
-    };
+    return structuralAnalysis({ steps });
   }
 
   private extractTargets(content: string): StepInfo[] {

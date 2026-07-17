@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, SectionInfo } from "../../types.js";
+import { structuralAnalysis, finalizeSectionRanges } from "./parser-utils.js";
 
 /**
  * Parses TOML files to extract section headers ([section] and [[array-of-tables]]).
@@ -11,13 +12,7 @@ export class TOMLParser implements AnalyzerPlugin {
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const sections = this.extractSections(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      sections,
-    };
+    return structuralAnalysis({ sections });
   }
 
   private extractSections(content: string): SectionInfo[] {
@@ -36,11 +31,7 @@ export class TOMLParser implements AnalyzerPlugin {
         });
       }
     }
-    // Fix lineRange end
-    for (let i = 0; i < sections.length; i++) {
-      const next = sections[i + 1];
-      sections[i].lineRange[1] = next ? next.lineRange[0] - 1 : lines.length;
-    }
+    finalizeSectionRanges(sections, lines.length);
     return sections;
   }
 }

@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, ServiceInfo, StepInfo } from "../../types.js";
+import { structuralAnalysis } from "./parser-utils.js";
 
 /**
  * Parses Dockerfiles to extract multi-stage build stages, EXPOSE ports, and instruction steps.
@@ -12,14 +13,7 @@ export class DockerfileParser implements AnalyzerPlugin {
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const services = this.extractStages(content);
     const steps = this.extractSteps(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      services,
-      steps,
-    };
+    return structuralAnalysis({ services, steps });
   }
 
   private extractStages(content: string): ServiceInfo[] {

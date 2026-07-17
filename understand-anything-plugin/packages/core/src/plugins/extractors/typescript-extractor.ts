@@ -1,6 +1,11 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { getStringValue } from "./base-extractor.js";
+import {
+  getStringValue,
+  lineOf,
+  lineRangeOf,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Extract parameter names from a formal_parameters node.
@@ -130,67 +135,40 @@ export class TypeScriptExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      const isFunctionLike =
-        node.type === "function_declaration" ||
-        node.type === "method_definition" ||
-        node.type === "arrow_function" ||
-        node.type === "function_expression";
-
-      let pushedName = false;
-      if (isFunctionLike) {
-        let name: string | undefined;
+    return walkCallGraph(rootNode, {
+      enterScope: (node) => {
         if (node.type === "function_declaration") {
-          name = (
-            node.childForFieldName("name") ??
-            node.children.find((c) => c.type === "identifier")
-          )?.text;
-        } else if (node.type === "method_definition") {
-          name = node.children.find(
-            (c) => c.type === "property_identifier",
-          )?.text;
-        } else if (
+          return (
+            (
+              node.childForFieldName("name") ??
+              node.children.find((c) => c.type === "identifier")
+            )?.text ?? null
+          );
+        }
+        if (node.type === "method_definition") {
+          return (
+            node.children.find((c) => c.type === "property_identifier")?.text ??
+            null
+          );
+        }
+        if (
           node.type === "arrow_function" ||
           node.type === "function_expression"
         ) {
           const parent = node.parent;
           if (parent && parent.type === "variable_declarator") {
-            name = parent.childForFieldName("name")?.text;
+            return parent.childForFieldName("name")?.text ?? null;
           }
         }
-        if (name) {
-          functionStack.push(name);
-          pushedName = true;
+        return null;
+      },
+      getCallee: (node) => {
+        if (node.type === "call_expression") {
+          return node.childForFieldName("function")?.text ?? null;
         }
-      }
-
-      if (node.type === "call_expression") {
-        const callee = node.childForFieldName("function");
-        if (callee && functionStack.length > 0) {
-          entries.push({
-            caller: functionStack[functionStack.length - 1],
-            callee: callee.text,
-            lineNumber: node.startPosition.row + 1,
-          });
-        }
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        return null;
+      },
+    });
   }
 
   // ---- Private extraction helpers ----
@@ -254,10 +232,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
       returnType,
     });
@@ -303,10 +278,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
 
     classes.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
@@ -341,10 +313,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
 
         functions.push({
           name: nameNode.text,
-          lineRange: [
-            node.startPosition.row + 1,
-            node.endPosition.row + 1,
-          ],
+          lineRange: lineRangeOf(node),
           params,
           returnType,
         });
@@ -374,7 +343,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
     imports.push({
       source,
       specifiers,
-      lineNumber: node.startPosition.row + 1,
+      lineNumber: lineOf(node),
     });
   }
 
@@ -400,7 +369,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
           if (nameNode && !exportedNames.has(nameNode.text)) {
             exports.push({
               name: nameNode.text,
-              lineNumber: node.startPosition.row + 1,
+              lineNumber: lineOf(node),
               isDefault,
             });
             exportedNames.add(nameNode.text);
@@ -408,7 +377,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
             // `export default function () {}` — anonymous default export
             exports.push({
               name: "default",
-              lineNumber: node.startPosition.row + 1,
+              lineNumber: lineOf(node),
               isDefault: true,
             });
             exportedNames.add("default");
@@ -432,7 +401,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
               : nameNode.text;
             exports.push({
               name: exportName,
-              lineNumber: node.startPosition.row + 1,
+              lineNumber: lineOf(node),
               isDefault,
             });
             exportedNames.add(exportName);
@@ -457,7 +426,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
               ) {
                 exports.push({
                   name: nameNode.text,
-                  lineNumber: node.startPosition.row + 1,
+                  lineNumber: lineOf(node),
                 });
                 exportedNames.add(nameNode.text);
               }
@@ -480,7 +449,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
               if (!exportedNames.has(exportName)) {
                 exports.push({
                   name: exportName,
-                  lineNumber: node.startPosition.row + 1,
+                  lineNumber: lineOf(node),
                 });
                 exportedNames.add(exportName);
               }

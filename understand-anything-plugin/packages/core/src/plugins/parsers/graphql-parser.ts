@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, DefinitionInfo, EndpointInfo } from "../../types.js";
+import { structuralAnalysis } from "./parser-utils.js";
 
 /**
  * Parses GraphQL schema files to extract type, input, enum, interface, union, and scalar definitions.
@@ -12,14 +13,7 @@ export class GraphQLParser implements AnalyzerPlugin {
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const definitions = this.extractDefinitions(content);
     const endpoints = this.extractEndpoints(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      definitions,
-      endpoints,
-    };
+    return structuralAnalysis({ definitions, endpoints });
   }
 
   private extractDefinitions(content: string): DefinitionInfo[] {

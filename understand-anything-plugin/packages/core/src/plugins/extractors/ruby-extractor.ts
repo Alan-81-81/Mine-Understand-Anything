@@ -1,6 +1,12 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import {
+  findChild,
+  lineOf,
+  lineRangeOf,
+  addExport,
+  walkCallGraph,
+} from "./base-extractor.js";
 
 /**
  * Set of method names that Ruby uses for imports.
@@ -124,34 +130,22 @@ export class RubyExtractor implements LanguageExtractor {
       switch (node.type) {
         case "method":
           this.extractMethod(node, functions);
-          exports.push({
-            name: this.getMethodName(node),
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, this.getMethodName(node), node);
           break;
 
         case "singleton_method":
           this.extractSingletonMethod(node, functions);
-          exports.push({
-            name: "self." + this.getSingletonMethodName(node),
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, "self." + this.getSingletonMethodName(node), node);
           break;
 
         case "class":
           this.extractClass(node, classes, functions);
-          exports.push({
-            name: this.getClassName(node),
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, this.getClassName(node), node);
           break;
 
         case "module":
           this.extractModule(node, classes, functions);
-          exports.push({
-            name: this.getModuleName(node),
-            lineNumber: node.startPosition.row + 1,
-          });
+          addExport(exports, this.getModuleName(node), node);
           break;
 
         case "call":
@@ -164,77 +158,44 @@ export class RubyExtractor implements LanguageExtractor {
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
-    const entries: CallGraphEntry[] = [];
-    const functionStack: string[] = [];
-
-    const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
+    return walkCallGraph(rootNode, {
       // Track entering method definitions
-      if (node.type === "method") {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      enterScope: (node) => {
+        if (node.type === "method") {
+          return node.childForFieldName("name")?.text ?? null;
         }
-      } else if (node.type === "singleton_method") {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push("self." + nameNode.text);
-          pushedName = true;
+        if (node.type === "singleton_method") {
+          const nameNode = node.childForFieldName("name");
+          return nameNode ? "self." + nameNode.text : null;
         }
-      }
-
-      // Extract call expressions (but not imports or attr_* macros)
-      if (node.type === "call") {
-        const methodNode = node.childForFieldName("method");
-        if (methodNode && functionStack.length > 0) {
+        return null;
+      },
+      getCallee: (node) => {
+        // Call expressions (but not imports or attr_* macros)
+        if (node.type === "call") {
+          const methodNode = node.childForFieldName("method");
+          if (!methodNode) return null;
           const methodName = methodNode.text;
 
           // Skip require/require_relative (imports) and attr_* macros
-          if (!IMPORT_METHODS.has(methodName) && !ATTR_METHODS.has(methodName)) {
-            const receiverNode = node.childForFieldName("receiver");
-            const callee = receiverNode
-              ? receiverNode.text + "." + methodName
-              : methodName;
-
-            entries.push({
-              caller: functionStack[functionStack.length - 1],
-              callee,
-              lineNumber: node.startPosition.row + 1,
-            });
+          if (IMPORT_METHODS.has(methodName) || ATTR_METHODS.has(methodName)) {
+            return null;
           }
+          const receiverNode = node.childForFieldName("receiver");
+          return receiverNode
+            ? receiverNode.text + "." + methodName
+            : methodName;
         }
-      }
 
-      // Ruby bare method calls without arguments (e.g., `setup`) are parsed as
-      // `identifier` nodes inside `body_statement`, not as `call` nodes.
-      // Treat them as calls when inside a function context.
-      if (
-        node.type === "identifier" &&
-        node.parent?.type === "body_statement" &&
-        functionStack.length > 0
-      ) {
-        entries.push({
-          caller: functionStack[functionStack.length - 1],
-          callee: node.text,
-          lineNumber: node.startPosition.row + 1,
-        });
-      }
-
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
-
-      if (pushedName) {
-        functionStack.pop();
-      }
-    };
-
-    walkForCalls(rootNode);
-
-    return entries;
+        // Ruby bare method calls without arguments (e.g., `setup`) are parsed as
+        // `identifier` nodes inside `body_statement`, not as `call` nodes.
+        // Treat them as calls when inside a function context.
+        if (node.type === "identifier" && node.parent?.type === "body_statement") {
+          return node.text;
+        }
+        return null;
+      },
+    });
   }
 
   // ---- Private helpers ----
@@ -273,10 +234,7 @@ export class RubyExtractor implements LanguageExtractor {
 
     functions.push({
       name: nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
     });
   }
@@ -293,10 +251,7 @@ export class RubyExtractor implements LanguageExtractor {
 
     functions.push({
       name: "self." + nameNode.text,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       params,
     });
   }
@@ -319,10 +274,7 @@ export class RubyExtractor implements LanguageExtractor {
 
     classes.push({
       name,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
@@ -346,10 +298,7 @@ export class RubyExtractor implements LanguageExtractor {
 
     classes.push({
       name,
-      lineRange: [
-        node.startPosition.row + 1,
-        node.endPosition.row + 1,
-      ],
+      lineRange: lineRangeOf(node),
       methods,
       properties,
     });
@@ -412,7 +361,7 @@ export class RubyExtractor implements LanguageExtractor {
         imports.push({
           source,
           specifiers: [source],
-          lineNumber: node.startPosition.row + 1,
+          lineNumber: lineOf(node),
         });
       }
     }

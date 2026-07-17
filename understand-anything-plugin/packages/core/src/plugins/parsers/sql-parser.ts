@@ -1,4 +1,5 @@
 import type { AnalyzerPlugin, StructuralAnalysis, DefinitionInfo } from "../../types.js";
+import { structuralAnalysis } from "./parser-utils.js";
 
 /**
  * Parses SQL files to extract table, view, and index definitions.
@@ -11,13 +12,7 @@ export class SQLParser implements AnalyzerPlugin {
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
     const definitions = this.extractDefinitions(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      definitions,
-    };
+    return structuralAnalysis({ definitions });
   }
 
   private extractDefinitions(content: string): DefinitionInfo[] {
