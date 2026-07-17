@@ -12,6 +12,16 @@ import crypto from "crypto";
 const ACCESS_TOKEN = process.env.UNDERSTAND_ACCESS_TOKEN || crypto.randomBytes(16).toString("hex");
 const MAX_SOURCE_FILE_BYTES = 1024 * 1024;
 
+// Constant-time comparison so the token check does not leak information
+// about how many leading characters matched via response timing.
+function tokenMatches(provided: string | null): boolean {
+  if (provided === null) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(ACCESS_TOKEN);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 function graphFileCandidates(fileName: string): string[] {
   const graphDir = process.env.GRAPH_DIR;
   return [
@@ -148,9 +158,27 @@ function readSourceFile(url: URL) {
     return rejectFileRequest("File is not in the knowledge graph", 404);
   }
 
+  // Resolve symlinks and confirm the real target still lives inside the
+  // project root, so a symlink in the tree cannot leak files elsewhere.
+  let realFile: string;
+  try {
+    realFile = fs.realpathSync(absoluteFile);
+  } catch {
+    return rejectFileRequest("File not found", 404);
+  }
+  const realRelative = path.relative(projectRoot, realFile);
+  if (
+    !realRelative ||
+    realRelative.startsWith(`..${path.sep}`) ||
+    realRelative === ".." ||
+    path.isAbsolute(realRelative)
+  ) {
+    return rejectFileRequest("Path must stay inside the project");
+  }
+
   let stat: fs.Stats;
   try {
-    stat = fs.statSync(absoluteFile);
+    stat = fs.statSync(realFile);
   } catch {
     return rejectFileRequest("File not found", 404);
   }
@@ -160,7 +188,7 @@ function readSourceFile(url: URL) {
     return rejectFileRequest("File is too large to preview", 413);
   }
 
-  const buffer = fs.readFileSync(absoluteFile);
+  const buffer = fs.readFileSync(realFile);
   if (buffer.includes(0)) return rejectFileRequest("Binary files cannot be previewed", 415);
 
   const content = buffer.toString("utf8");
@@ -262,7 +290,7 @@ export default defineConfig({
 
           // FIX 3 — require the one-time token on all data endpoints.
           // Requests without a matching ?token= get a 403.
-          if (url.searchParams.get("token") !== ACCESS_TOKEN) {
+          if (!tokenMatches(url.searchParams.get("token"))) {
             sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
             return;
           }
